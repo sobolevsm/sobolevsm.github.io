@@ -32,7 +32,9 @@ nav button.on{background:var(--acc);color:var(--on);border-color:var(--acc)}
 .note{color:var(--mut);font-size:14px;margin:8px 2px}
 .kc{display:flex;align-items:center;justify-content:center;gap:12px}
 .kc b{font-size:22px;min-width:28px;text-align:center}
-.kc .sw{min-width:44px;font-size:20px}
+.kc .sw,.kc2 .sw{min-width:44px;font-size:20px}
+.kc2{display:flex;align-items:center;gap:10px}
+.kc2 b{min-width:28px;text-align:center}
 input{width:100%;min-height:46px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--fg);font:inherit;padding:0 12px;margin-bottom:10px}
 #chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .chip{min-height:40px;padding:0 14px;border:1px solid var(--line);background:var(--chip);border-radius:999px}
@@ -80,7 +82,7 @@ const $=id=>document.getElementById(id),KEY='jam-rotation-v1',
 PRE=['Guitar','Bass','Drums','Keys','Vocals','Sax','Trumpet','Violin','Percussion'];
 let S=(()=>{try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.people))return s}catch(e){}
 return{people:[],inst:PRE.slice(),songs:0,plays:{},pairs:{},last:{},cur:null,miss:[],snap:null,rej:[],sig:'',nid:1}})();
-S.skipped=S.skipped||[];S.off=S.off||{};S.st=S.st||{};S.sb=S.sb||{};S.k=S.k||1;S.run=S.run||{};
+S.skipped=S.skipped||[];S.off=S.off||{};S.st=S.st||{};S.sb=S.sb||{};S.k=S.k||1;S.run=S.run||{};S.cap=S.cap||{};
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}},
 esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
 by=id=>S.people.find(p=>p.id===id),act=()=>S.people.filter(p=>p.on),
@@ -121,12 +123,12 @@ function lift(p,old){
   if(!old)seed(p);
 }
 
-// One random maximum assignment: one player per instrument (Kuhn's algorithm)
+// One random maximum assignment of players to instrument slots (Kuhn's algorithm)
 function match(a,ins,lo){
-  const c={},m={};
-  ins.forEach(i=>{const l=a.filter(p=>p.ins.includes(i)),r={};l.forEach(p=>r[p.id]=(S.plays[ck(p.id,i)]||0)-lo[i]+Math.random()*2);c[i]=l.sort((x,y)=>r[x.id]-r[y.id]).map(p=>p.id)});
-  const aug=(i,seen)=>{for(const p of c[i]){if(seen.has(p))continue;seen.add(p);if(!(p in m)||aug(m[p],seen)){m[p]=i;return true}}return false};
-  ins.slice().sort((x,y)=>c[x].length-c[y].length+Math.random()-.5).forEach(i=>aug(i,new Set()));
+  const c={},ms={},m={};
+  [...new Set(ins)].forEach(i=>{const l=a.filter(p=>p.ins.includes(i)),r={};l.forEach(p=>r[p.id]=(S.plays[ck(p.id,i)]||0)-lo[i]+Math.random()*2);c[i]=l.sort((x,y)=>r[x.id]-r[y.id]).map(p=>p.id)});
+  const aug=(s,seen)=>{for(const p of c[ins[s]]){if(seen.has(p))continue;seen.add(p);if(!(p in ms)||aug(ms[p],seen)){ms[p]=s;m[p]=ins[s];return true}}return false};
+  ins.map((_,s)=>s).sort((x,y)=>c[ins[x]].length-c[ins[y]].length+Math.random()-.5).forEach(s=>aug(s,new Set()));
   return m;
 }
 // Lineup cost: fairness inside each instrument group, small rest penalty, repeated pairs
@@ -137,16 +139,22 @@ function cost(m,lo,kp){
     for(let y=x+1;y<k.length;y++)c+=0.15*(S.pairs[pk(a,k[y])]||0)});
   return c;
 }
+const cap=i=>S.cap[i]==null?1:S.cap[i],
+can=()=>S.inst.some(i=>cap(i)>0&&act().some(p=>!S.skipped.includes(p.id)&&p.ins.includes(i)));
 // Starter: whoever in the lineup has started the least (not the same person twice in a row if avoidable)
 function pick(ids,prev){let b=null,bc=1e9;ids.forEach(p=>{const c=eff(p)+(p===prev?0.5:0)+Math.random()*0.1;if(c<bc){bc=c;b=p}});return b}
 function gen(force){
-  const all=act();if(!all.length)return;
+  const all=act();if(!can())return;
   const a=all.filter(p=>!S.skipped.includes(p.id));if(!a.length)return;
-  const ins=S.inst.filter(i=>all.some(p=>p.ins.includes(i))),lo={},K=S.k||1,keep={};
+  const ins=S.inst.filter(i=>cap(i)>0&&all.some(p=>p.ins.includes(i))),lo={},K=S.k||1,keep={};
   // players mid-stint stay on their instrument until they have played K songs in a row
-  if(!force&&K>1&&S.cur)S.cur.forEach(([p,i])=>{const q=by(p);if(q&&q.on&&!S.skipped.includes(p)&&q.ins.includes(i)&&(S.run[ck(p,i)]||1)<K)keep[p]=i});
-  const open=ins.filter(i=>!Object.values(keep).includes(i)),pool=a.filter(p=>!(p.id in keep));
-  open.forEach(i=>{const l=pool.filter(p=>p.ins.includes(i)).map(p=>S.plays[ck(p.id,i)]||0);if(l.length)lo[i]=Math.min(...l)});
+  if(!force&&K>1&&S.cur){const g={};
+    S.cur.forEach(([p,i])=>{const q=by(p);if(q&&q.on&&!S.skipped.includes(p)&&q.ins.includes(i)&&(S.run[ck(p,i)]||1)<K)(g[i]=g[i]||[]).push(p)});
+    for(const i in g)g[i].sort((x,y)=>(S.plays[ck(x,i)]||0)-(S.plays[ck(y,i)]||0)).slice(0,cap(i)).forEach(p=>{keep[p]=i})}
+  const kc={},open=[],pool=a.filter(p=>!(p.id in keep));
+  Object.values(keep).forEach(i=>{kc[i]=(kc[i]||0)+1});
+  ins.forEach(i=>{const n=Math.min(cap(i),all.filter(p=>p.ins.includes(i)).length)-(kc[i]||0);for(let x=0;x<n;x++)open.push(i)});
+  [...new Set(open)].forEach(i=>{const l=pool.filter(p=>p.ins.includes(i)).map(p=>S.plays[ck(p.id,i)]||0);if(l.length)lo[i]=Math.min(...l)});
   S.snap={songs:S.songs,plays:{...S.plays},pairs:{...S.pairs},last:{...S.last},st:{...S.st},starter:S.starter||null};
   let b=null,bc=1e9;
   for(let t=0;t<400;t++){const f={...keep,...match(pool,open,lo)},c=cost(f,lo,keep);if(c<bc){bc=c;b=f}}
@@ -158,13 +166,13 @@ function gen(force){
   S.cur=Object.entries(b);S.sig=sig(b);S.miss=ins.filter(i=>!Object.values(b).includes(i));
 }
 function reroll(){
-  if(!S.snap||!S.cur||!act().some(p=>!S.skipped.includes(p.id)))return;
+  if(!S.snap||!S.cur||!can())return;
   S.rej.push(S.sig);
   const s=S.snap;S.songs=s.songs;S.plays={...S.plays,...s.plays};S.pairs=s.pairs;S.last=s.last;S.st={...S.st,...s.st};S.starter=s.starter;
   gen(true);save();render();
 }
 $('next').onclick=()=>{S.rej=[];S.skipped=[];gen();save();render()};
-$('jam').onclick=e=>{const b=e.target.closest('[data-s]'),g=e.target.closest('[data-k]');if(b)skip(b.dataset.s);if(g){S.k=Math.min(10,Math.max(1,(S.k||1)+Number(g.dataset.k)));save();render()}};
+$('jam').onclick=e=>{const b=e.target.closest('[data-s]'),g=e.target.closest('[data-k]'),h=e.target.closest('[data-c]');if(b)skip(b.dataset.s);if(g){S.k=Math.min(10,Math.max(1,(S.k||1)+Number(g.dataset.k)));save();render()}if(h){const i=h.dataset.c;S.cap[i]=Math.max(0,Math.min(12,cap(i)+Number(h.dataset.d)));save();render()}};
 // Skip one player: replace only that slot, give them back this song's count so they play later
 function skip(id){
   const i=S.cur?S.cur.findIndex(c=>c[0]===id):-1;if(i<0||!S.snap)return;
@@ -188,6 +196,11 @@ function skip(id){
   if(was){const ids=S.cur.map(c=>c[0]).filter(by);S.starter=pick(ids,S.snap.starter);if(S.starter)S.st[S.starter]=(S.st[S.starter]||0)+1}
   S.sig=sig(Object.fromEntries(S.cur));save();render();
 }
+function caps(){
+  const a=act(),r=S.inst.map(i=>{const n=a.filter(p=>p.ins.includes(i)).length;if(!n)return '';const c=cap(i);
+    return '<div class="ln"><div><b>'+esc(i)+'</b><small>'+n+' in the rotation'+(c?'':', not playing')+'</small></div><div class="kc2"><button class="sw" data-c="'+esc(i)+'" data-d="-1" aria-label="Fewer">−</button><b>'+c+'</b><button class="sw" data-c="'+esc(i)+'" data-d="1" aria-label="More">+</button></div></div>'}).join('');
+  return (can()?'':'<p class="note">No lineup possible: every instrument is set to 0 or nobody is in the rotation.</p>')+(r?'<div class="card"><div class="hd">Players per instrument in the next lineup</div>'+r+'</div>':'');
+}
 function ctl(){const k=S.k||1;return '<div class="card kc"><span>Rotate every</span><button class="sw" data-k="-1" aria-label="Fewer songs">−</button><b>'+k+'</b><button class="sw" data-k="1" aria-label="More songs">+</button><span>'+(k===1?'song':'songs')+'</span></div>'}
 function stats(){
   const g=S.inst.map(i=>{const l=S.people.filter(p=>p.ins.includes(i));return l.length?'<div class="gl"><b>'+esc(i)+'</b>'+l.map(p=>esc(p.name)+(p.on?'':' (paused)')+' '+pc(p.id,i)).join(', ')+'</div>':''}).join('');
@@ -197,14 +210,14 @@ function stats(){
 function rJam(){
   const a=act(),el=$('jam');
   if(!S.people.length){el.innerHTML='<p class="empty">No players yet. Add them on the Players tab.</p>';return}
-  if(!S.cur){el.innerHTML='<p class="empty">'+a.length+' in the rotation. Tap “Next song” to build the first lineup.</p>'+ctl();return}
+  if(!S.cur){el.innerHTML='<p class="empty">'+a.length+' in the rotation. Tap “Next song” to build the first lineup.</p>'+caps()+ctl();return}
   const L=S.cur.filter(c=>by(c[0])).sort((x,y)=>S.inst.indexOf(x[1])-S.inst.indexOf(y[1])),
   inl=new Set(S.cur.map(c=>c[0])),sk=S.skipped.map(by).filter(Boolean),w=a.filter(p=>!inl.has(p.id)&&!S.skipped.includes(p.id));
   el.innerHTML='<div class="card"><div class="hd">Song '+S.songs+'</div>'+L.map(c=>'<div class="ln'+(c[0]===S.starter?' st':'')+'"><div><b>'+esc(by(c[0]).name)+(c[0]===S.starter?'<span class="badge">Starts</span>':'')+'</b><small>'+esc(c[1])+', '+ord(Math.max(1,pc(c[0],c[1])))+' song'+((S.k||1)>1?', '+(S.run[ck(c[0],c[1])]||1)+'/'+S.k:'')+'</small></div><button class="sw" data-s="'+c[0]+'">Skip</button></div>').join('')+'</div>'
   +(S.miss.length?'<p class="note">Nobody available: '+esc(S.miss.join(', '))+'</p>':'')
   +(sk.length?'<p class="note"><b>Skipped:</b> '+esc(sk.map(p=>p.name).join(', '))+'. Their count wasn’t increased, so they’ll play later.</p>':'')
   +(w.length?'<p class="note"><b>Sitting out:</b> '+esc(w.map(p=>p.name+' ('+tot(p)+')').join(', '))+'</p>':'')
-  +'<button id="rr" class="sec" style="width:100%">Reshuffle this lineup</button>'+ctl()+stats();
+  +'<button id="rr" class="sec" style="width:100%">Reshuffle this lineup</button>'+caps()+ctl()+stats();
   $('rr').onclick=reroll;
 }
 function rList(){
